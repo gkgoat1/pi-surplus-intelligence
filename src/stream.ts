@@ -344,25 +344,12 @@ export function createGatewayStreamSimple(
 				const retryPolicy = retryPolicyForModel(model, resolveRequestRetrySettings);
 				const builtInStream = retryFailedAssistantResponses(createBuiltInStream, model, options?.signal, retryPolicy);
 
-				// Some Surplus models consume reasoning tokens without exposing the raw
-				// reasoning text. In that case surface the token count as evidence.
-				let sawThinking = false;
 				const sourceIdentity = route?.model ?? model;
 				// A configured source is fully buffered so raw candidate thinking is
 				// never emitted before compression has either succeeded or failed.
 				const bufferThinking = compressionEligible(compressionConfig(options?.sessionId), sourceIdentity);
 				const deferredEvents: any[] = [];
 				for await (const event of builtInStream) {
-					if (
-						event.type === "thinking_start" ||
-						event.type === "thinking_delta" ||
-						event.type === "thinking_end"
-					) {
-						if (event.type === "thinking_delta" && (event as any).delta?.length > 0) {
-							sawThinking = true;
-						}
-					}
-
 					const source = event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
 					if (route && source && typeof source === "object") {
 						// Pi still considers Surplus selected, so preserve that logical
@@ -399,31 +386,6 @@ export function createGatewayStreamSimple(
 						const compressed = await compressThinking(output, sourceIdentity, context, options);
 						const finalOutput = compressed?.message ?? event.message;
 						const doneEvent = compressed ? { ...event, message: finalOutput } : event;
-						const reasoningTokens = finalOutput.usage?.reasoning;
-						if (!route && !sawThinking && reasoningTokens) {
-							const text = `Model used ${reasoningTokens} reasoning token${reasoningTokens === 1 ? "" : "s"} (no reasoning text was returned).`;
-							const block = { type: "thinking", thinking: text, thinkingSignature: undefined };
-							const content = finalOutput.content as any[];
-							const contentIndex = content.length;
-							content.push(block);
-							wrapped.push({
-								type: "thinking_start",
-								contentIndex,
-								partial: output,
-							});
-							wrapped.push({
-								type: "thinking_delta",
-								contentIndex,
-								delta: text,
-								partial: output,
-							});
-							wrapped.push({
-								type: "thinking_end",
-								contentIndex,
-								content: text,
-								partial: output,
-							});
-						}
 						if (bufferThinking) {
 							let emittedReplacement = false;
 							for (const deferred of deferredEvents) {

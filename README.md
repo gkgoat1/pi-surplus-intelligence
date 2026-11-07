@@ -11,9 +11,11 @@ IDs to `/v1/responses`. For stability with those models it issues the Responses
 request directly through `fetch` (non-streaming) so it can normalize headers
 and recover tool calls from the completed response body.
 It injects `include_reasoning: "summary"` for chat-completions models to request
-concise reasoning previews from closed models, maps Pi's thinking level to
-OpenAI's `reasoning_effort`, and falls back to displaying reasoning-token counts
-when a model reasons without exposing any reasoning text.
+concise reasoning previews from closed models and maps Pi's thinking level to
+OpenAI's `reasoning_effort`. When a gateway returns no reasoning text, none is
+shown — that is a provider-side choice (which subprovider reasoning is exposed),
+not a model property, so the extension no longer synthesizes a thinking block
+reporting the reasoning-token count.
 
 Claude models are also registered as separate `*-anthropic` providers using Pi's
 native Anthropic Messages adapter. This sends Claude thinking blocks and tool
