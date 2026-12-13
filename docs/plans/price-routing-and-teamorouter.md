@@ -129,16 +129,23 @@ Selection algorithm (deterministic, testable):
 
 1. Filter tiers by capability fit (tools/vision/thinking/context window).
 2. Within the eligible tier set: compute **effective price per request** from
-   catalog `cost` — `(input × estInputTokens + output × estOutputTokens +
+   the CACHED catalog — `(input × estInputTokens + output × estOutputTokens +
    cacheRead × estCacheTokens)`. Cache-aware: when `cacheHitLikely` is high
    (same session, small delta), cache-read price dominates and a model with
    expensive input but cheap cache-read can win; **"cheapest when uncached"**
    (the user's phrase) is the uncached branch: rank by uncached input+output
    price, then by cached price when the sticky window is warm.
-3. Pick the cheapest eligible model in the **highest eligible tier** first;
+3. **Free-model preference with paid fallthrough**: within the selected
+   tier, `-free`/zero-price models are tried first; on rate-limit
+   (429/quota/capacity) or timeout the request immediately falls through to
+   the tier's cheapest paid candidate (same request, not a retry the caller
+   sees). Each fallthrough records a short cooldown on the free model so
+   subsequent requests skip it while saturated. Reuse blackhole's per-cause
+   cooldown shape (short for rate-limit, longer for repeated hard failures).
+4. Pick the cheapest eligible model in the **highest eligible tier** first;
    fall to lower tiers only when the higher tier's models are all
-   unavailable/cooldown (reuse blackhole's per-cause cooldown shape).
-4. Never silently upgrade capability mid-stream: a decision is made before the
+   unavailable/cooldown (cooldown map consulted before every selection).
+5. Never silently upgrade capability mid-stream: a decision is made before the
    request; mid-session model *switching* is allowed at turn boundaries only
    (preserves prompt cache within a turn).
 
@@ -204,7 +211,8 @@ Single JSON (mirrors `CLOUD_CLASSIFIER_CONFIG` / providers.json patterns):
                               { "provider": "surplus-intelligence", "id": "kimi-k3" }] },
       { "tier": 3, "models": [{ "provider": "teamorouter", "id": "deepseek-flash" },
                               { "provider": "teamorouter", "id": "glm-5.3-flash" },
-                              { "provider": "teamorouter", "id": "gemini-4-hydrogen-free" }] }
+                              { "provider": "teamorouter", "id": "gemini-4-hydrogen-free" },
+                              { "provider": "teamorouter", "id": "deepseek-flash-free" }] }
     ],
     "perKind": { "om-worker:*": 3, "classifier": 3, "subagent:quick": 2 },
     "stickyCacheWindowMs": 120000,
@@ -220,20 +228,27 @@ policy, *selection within a tier* is always price-driven.
 
 ## Phases
 
+- **Phase A0 — rebase to the latest Pi line (1.7.0).** Bump this repo's
+  devDeps `@earendil-works/*` 1.5.0 → 1.7.0 (same as pi-packages/gkgoat-worker;
+  the original `pi-blackhole@0.5.20` pins dev 1.6.1 but its peer range
+  `>=0.85.1 <2.0.0` allows 1.7.0, so a 0.5.20-baseline OM refresh stays
+  compatible). Fix whatever the 1.5→1.7 delta breaks here (known from the
+  pi-packages migration: `Type` moved to `typebox`, `Context` to
+  `@earendil-works/chord/context`, pi-durable env `WatchChange` →
+  discriminated `FileChange` — this repo imports few of those, verify).
+  Gate: full suite + typecheck green at 1.7.0 before any Phase A/B work.
 - **Phase A — TeamoRouter gateway** (T1+T2): descriptor, mapping, pricing
   catalog, Jev classifier, tests, README. Independently shippable.
 - **Phase B — routing core library**: `src/routing/` pure selection
-  algorithm + catalog price ingestion + unit tests over synthetic catalogs.
+  algorithm (tiers, cache-aware pricing, free-tier preference with paid
+  fallthrough, cached-catalog reads) + unit tests over synthetic catalogs.
   No host integration yet.
 - **Phase C — OM worker integration**: blackhole-reopened `workerModels` tier
-  references + default cheap tier. This is where the user's cost win lands
-  first (OM runs constantly).
+  references + default cheap tier (free-first, paid fallthrough). This is
+  where the user's cost win lands first (OM runs constantly).
 - **Phase D — main-loop session routing**: opt-in downshift extension +
   status-line surfacing + config plumbing (local + `CLOUD_ROUTING_CONFIG`).
 - **Phase E — subagent perKind routing** in pi-packages workers extension.
-
-Each phase independently reviewable; B is the only pure-algorithm phase and
-lands first among the integration-agnostic pieces.
 
 ## Risks / open questions
 
@@ -246,17 +261,39 @@ lands first among the integration-agnostic pieces.
    gateways handle this (`supportsAnthropicMessages`); verify how
    `mapTeamoRouterEntry` should set `api` per model (owned_by == anthropic →
    anthropic api at the no-/v1 base; else [OI] completions/responses).
-3. **Free-tier models** (`-free` suffixes) may have capacity/queue behavior —
-   route_quotes show `low_price` vs `premium` routes; treat `-free` as last
-   resort within a tier, never the only candidate.
-4. **Price volatility**: prices move in real time. Cache the pricing catalog
-   with a TTL (reuse the discovery retry/TTL patterns), fall back to last-known
-   prices, and re-price per request from catalog *estimates* (pi-ai already
-   computes billed-vs-estimated cost in usage).
-5. **pi-ai 1.7 vs surplus-intelligence's 1.5.x dev line**: this repo pins
-   1.5.0 dev deps (pre-split move pending). Phase A/B target the current line;
-   a 1.7 rebase is a separate small task (providers.ts has no 1.7-specific
-   API usage beyond `createProvider`/`streamSimple`).
+3. **Free-tier models** (`-free` suffixes): preferred within a tier (cheapest
+   by definition) but bounded — see risk 6 / Phase B: on rate-limit or
+   timeout the router falls through to the tier's paid candidates for that
+   request, and a short cooldown stops re-picking a saturated free model.
+   `-free` is never the only candidate in a tier definition.
+4. **Price volatility**: cached catalogs only (see risk 7): TTL-cached
+   pricing, stale-cache selection marked `stale: true`, hard-fail pins the
+   tier's declared order. pi-ai already reports billed-vs-estimated cost in
+   usage, so a mis-priced selection is observable after the fact.
+5. **Version alignment (updated — plan now includes the rebase)**: the
+   original `pi-blackhole@0.5.20` (latest) pins the **pi 1.6.1** line in its
+   devDeps (peer range `>=0.85.1 <2.0.0` still permits 1.7.0). This repo
+   (`pi-surplus-intelligence`) currently dev-pins **1.5.0**; `pi-packages` and
+   `gkgoat-worker` are already on **1.7.0**. Phase A0 below rebases this repo
+   to 1.7.0 BEFORE any routing work, so every consumer (this repo,
+   pi-packages, gkgoat-worker, and a 0.5.20-baseline blackhole refresh, if
+   wanted) sits on the same newest line the original supports.
+6. **Free-tier models**: `-free` models (e.g. `gemini-4-hydrogen-free`,
+   `deepseek-flash-free`, `glm-5.3-flash-free`) are PREFERRED within their
+   tier (price ≈ 0) but have real capacity/queue limits. The router must
+   treat them as best-effort: on rate-limit (429/quota) or timeout, fall
+   through to the tier's paid candidates for that request — never fail the
+   request when a paid fallback exists. A per-model cooldown (reuse the
+   blackhole per-cause cooldown shape: short for rate-limit, longer for
+   repeated hard failures) stops hammering a saturated free tier.
+7. **Price volatility**: catalog prices move in real time. Cache the pricing
+   catalogs with a TTL (TeamoRouter's `/v/models/pricing` is unauthenticated
+   and cheap to poll; other gateways' catalog endpoints follow the existing
+   discovery retry/TTL patterns). All selection math reads ONLY the cached
+   catalog — no per-request pricing fetches. Stale-cache fallback: when a
+   catalog fetch fails, select from last-known prices and mark the decision
+   `stale: true`; a hard-failed catalog (never fetched) pins the tier's
+   declared model order instead of aborting.
 
 ## Success criteria
 
