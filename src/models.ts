@@ -167,6 +167,72 @@ function mapInferhubEntry(model: unknown, descriptor: ProviderDescriptor): any {
 }
 
 /** Map a catalog entry into a Pi model definition. */
+/**
+ * Map a TeamoRouter pricing-catalog entry (GET /v1/models/pricing,
+ * unauthenticated — probed 2026-12; see TEAMOROUTER in constants.ts). The
+ * pricing endpoint doubles as the model list: exact per-1M `cost` and
+ * official `list_cost` per model. Field notes from the live response:
+ *
+ * - `id` can be EMPTY for some Anthropic-family rows (observed live); the
+ *   display_name still identifies the model. Empty-id rows are skipped for
+ *   registration (no callable id) but the row still proves the family is
+ *   priced — a future /v1/models fetch with a key supplies real ids.
+ * - `billing_mode` is "token" or "per_image"; only token-billed models map
+ *   to chat models. Images/MJ per-task billing is not a chat model.
+ * - prices are ALREADY per-1M tokens (dollars), matching pi-ai's ModelCost.
+ * - `cost` vs `list_cost` = the exact TeamoRouter discount (savings).
+ * - `input_modalities` marks vision; `owned_by` marks the family.
+ * - `context_tier_pricing` exists on context-tiered models (multipliers
+ *   above a token threshold) — recorded for cost estimation, not mapping.
+ */
+function mapTeamoRouterEntry(model: unknown, descriptor: ProviderDescriptor): any {
+	const m = model as Record<string, unknown> | undefined;
+	if (!m || typeof m.id !== "string" || m.id.length === 0) return undefined;
+	if (m.billing_mode !== "token") return undefined; // per_image / per-task billing is not a chat model
+
+	const cost = (nested(m.cost) ?? {}) as Record<string, unknown>;
+	const modalities = Array.isArray(m.input_modalities) ? m.input_modalities : ["text"];
+	const input: ("text" | "image")[] = ["text"];
+	if (modalities.includes("image")) input.push("image");
+	const contextWindow = typeof m.context_window === "number" && m.context_window > 0 ? m.context_window : 128_000;
+	const maxTokens = typeof m.max_output_tokens === "number" && m.max_output_tokens > 0 ? m.max_output_tokens : 32_768;
+	// TeamoRouter's catalog has no explicit reasoning capability field; assume
+	// reasoning-capable for frontier families (gpt-, claude, gemini, glm, kimi,
+	// qwen, deepseek, grok) — the compat gatewayCompat() only gates the
+	// reasoning-effort hint, and providers ignore it when unsupported.
+	const family = typeof m.owned_by === "string" ? m.owned_by.toLowerCase() : "";
+	const idLower = m.id.toLowerCase();
+	const reasoning = /^(gpt|claude|gemini|glm|kimi|qwen|deepseek|grok|minimax|doubao)/.test(idLower) || /^(openai|anthropic|google|deepseek|moonshot|xai|zhipu|alibaba|minimax)$/.test(family);
+
+	return {
+		id: m.id,
+		api: descriptor.api,
+		name: typeof m.display_name === "string" && m.display_name ? m.display_name : m.id,
+		reasoning,
+		input,
+		cost: {
+			input: parsePerMillionPrice(cost.input),
+			output: parsePerMillionPrice(cost.output),
+			cacheRead: parsePerMillionPrice(cost.cache_read),
+			cacheWrite: parsePerMillionPrice(cost.cache_creation),
+		},
+		// Exact savings metadata (TeamoRouter-only): official list price. Kept
+		// outside ModelCost; the savings accounting reads it when present.
+		listCost: (() => {
+			const list = nested(m.list_cost) as Record<string, unknown> | undefined;
+			return list ? {
+				input: parsePerMillionPrice(list.input),
+				output: parsePerMillionPrice(list.output),
+				cacheRead: parsePerMillionPrice(list.cache_read),
+				cacheWrite: parsePerMillionPrice(list.cache_creation),
+			} : undefined;
+		})(),
+		contextWindow,
+		maxTokens,
+		compat: gatewayCompat(reasoning),
+	};
+}
+
 function mapCheaperInferenceEntry(model: unknown, descriptor: ProviderDescriptor): any {
 	const m = model as Record<string, unknown> | undefined;
 	if (!m || typeof m.id !== "string" || (m.type !== undefined && m.type !== "text")) return undefined;
@@ -290,6 +356,7 @@ export function mapGatewayModel(model: unknown, descriptor: ProviderDescriptor):
 	if (descriptor.catalog === "surp") return mapSurpEntry(model, descriptor);
 	if (descriptor.catalog === "bu0y") return mapBu0yEntry(model, descriptor);
 	if (descriptor.catalog === "ruvicode") return mapRuvicodeEntry(model, descriptor);
+	if (descriptor.catalog === "teamorouter") return mapTeamoRouterEntry(model, descriptor);
 	return mapSurplusEntry(model, descriptor);
 }
 
@@ -481,6 +548,31 @@ export function withProvider(model: any, descriptor: ProviderDescriptor): any {
 	return { ...model, provider: descriptor.id, baseUrl: descriptor.baseUrl };
 }
 
+function teamoRouterFallbackModels(descriptor: ProviderDescriptor): any[] {
+	// Offline baseline at the probed 2026-12 prices; the live pricing catalog
+	// supersedes these as soon as discovery succeeds. Cheap-first picks for
+	// the routing core's default tier.
+	const mk = (id: string, name: string, input: number, output: number, cacheRead: number, ctx = 128_000, reasoning = true) => ({
+		id,
+		api: descriptor.api,
+		name,
+		reasoning,
+		input: ["text"] as ("text" | "image")[],
+		cost: { input, output, cacheRead, cacheWrite: 0 },
+		contextWindow: ctx,
+		maxTokens: 32_768,
+		compat: gatewayCompat(reasoning),
+	});
+	return [
+		mk("deepseek-flash-free", "DeepSeek V4.1 Flash (free)", 0.00015, 0.0006, 0.000003, 1_000_000),
+		mk("deepseek-flash", "DeepSeek V4.1 Flash", 0.1275, 0.51, 0.00255, 1_000_000),
+		mk("glm-5.3-flash", "GLM 5.3 Flash", 0.16, 0.64, 0.0032, 200_000),
+		mk("qwen3.8-flash", "Qwen3.8 Flash", 0.18, 0.72, 0.0036, 1_000_000),
+		mk("gpt-6.1-sol", "GPT 6.1 Sol", 0.428, 2.14, 0.0214, 1_000_000),
+		mk("", "the model 5.5", 0.572, 2.86, 0.0286, 1_000_000),
+	];
+}
+
 export function fallbackModels(descriptor: ProviderDescriptor): any[] {
 	let models: any[];
 	if (descriptor.catalog === "inferhub") models = inferhubFallbackModels(descriptor);
@@ -488,6 +580,7 @@ export function fallbackModels(descriptor: ProviderDescriptor): any[] {
 	else if (descriptor.catalog === "surp") models = surpFallbackModels(descriptor);
 	else if (descriptor.catalog === "bu0y") models = bu0yFallbackModels(descriptor);
 	else if (descriptor.catalog === "ruvicode") models = ruvicodeFallbackModels(descriptor);
+	else if (descriptor.catalog === "teamorouter") models = teamoRouterFallbackModels(descriptor);
 	else models = surplusFallbackModels(descriptor);
 	return models.map((model) => withProvider(model, descriptor));
 }
@@ -525,8 +618,10 @@ export async function fetchCatalogEntries(descriptor: ProviderDescriptor, apiKey
 	if (!response.ok) {
 		throw new Error(`${descriptor.name} /v1/models returned ${response.status}`);
 	}
-	const payload = (await response.json()) as { data?: unknown[]; combos?: unknown[] } | undefined;
-	return payload?.data ?? payload?.combos ?? [];
+	const payload = (await response.json()) as { data?: unknown[]; combos?: unknown[]; models?: unknown[] } | undefined;
+	// TeamoRouter's pricing catalog nests under `models` (probed 2026-12);
+	// every other gateway uses OpenAI `data` or Surp `combos`.
+	return payload?.data ?? payload?.combos ?? payload?.models ?? [];
 }
 
 export async function fetchModels(descriptor: ProviderDescriptor, apiKey?: string): Promise<any[]> {

@@ -125,7 +125,13 @@ export function createDecisionsClassifier(
 	const transport: SystemOneTransport = {
 		api: DECISIONS_API,
 		label: "Surplus Decisions",
-		url: (model) => new URL("v1/decisions", `${model.baseUrl.replace(/\/+$/, "")}/`),
+		url: (model) => {
+			// TeamoRouter serves the same TypeSafe shape at /v1/systemone
+			// (their Jev API doc, probed 2026-12); everyone else uses the
+			// Surplus /v1/decisions rail.
+			const rail = model.baseUrl.includes("teamorouter.com") ? "v1/systemone" : "v1/decisions";
+			return new URL(rail, `${model.baseUrl.replace(/\/+$/, "")}/`);
+		},
 		payload: (model, request) => ({ model: model.id, ...request }),
 		output: (body) => {
 			if (typeof body !== "object" || body === null) {

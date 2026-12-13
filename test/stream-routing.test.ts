@@ -545,7 +545,7 @@ test("stripAuthorizationFetch passes requests without Authorization through unto
 test("only gateways with a confirmed Anthropic endpoint spawn -anthropic variants", () => {
 	const claudeCatalog = [{ id: "claude-fable-5", name: "Claude Fable 5" }];
 	const withSupport = PROVIDERS.filter((d) => d.supportsAnthropicMessages).map((d) => d.id);
-	assert.deepEqual([...withSupport].sort(), ["cheaper-inference", "inferhub", "surplus-intelligence"]);
+	assert.deepEqual([...withSupport].sort(), ["cheaper-inference", "inferhub", "surplus-intelligence", "teamorouter"]);
 	// The filter the registration loop uses.
 	for (const descriptor of PROVIDERS) {
 		const variants = descriptor.supportsAnthropicMessages ? anthropicClaudeModels(claudeCatalog) : [];

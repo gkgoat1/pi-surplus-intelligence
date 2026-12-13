@@ -30,7 +30,7 @@ export type ProviderDescriptor = {
 	/** Whether requests may be rewritten to the `/min{N}/v1` savings routes. */
 	supportsSavingsRouting: boolean;
 	/** Shape of the provider's `/models` catalog entries. */
-	catalog: "surplus" | "inferhub" | "cheaper-inference" | "surp" | "bu0y" | "ruvicode";
+	catalog: "surplus" | "inferhub" | "cheaper-inference" | "surp" | "bu0y" | "ruvicode" | "teamorouter";
 	/**
 	 * Whether the catalog endpoint answers without a key (probed; see
 	 * docs/probe-results.md). Such providers attempt discovery keyless and
@@ -143,6 +143,40 @@ export const RUVICODE: ProviderDescriptor = {
 	publicCatalog: true,
 };
 
+/**
+ * TeamoRouter (teamorouter.com, operated by Teamo HK Limited) — an LLM
+ * gateway with [OI]-compatible AND Anthropic-native protocols. Only
+ * teamorouter.com / api.teamorouter.com are official; apitokenrouter.com and
+ * teamorouter.cyou are copycats (their llms.txt warns about this).
+ *
+ * Uniquely, its pricing catalog (GET /v1/models/pricing) is UNAUTHENTICATED
+ * and carries exact per-1M prices (`cost`) plus official `list_cost` — better
+ * pricing metadata than any other gateway here, and the input for the
+ * price-aware routing core (src/routing/). The authed /v1/models endpoint is
+ * the callable list; when no key is configured, discovery falls back to the
+ * pricing catalog (models priced but possibly not callable are marked in
+ * tags).
+ *
+ * Claude-family models (owned_by: "anthropic") MUST go through the
+ * Anthropic-native endpoint at the no-/v1 base: TeamoRouter's own guidance
+ * says calling Claude through the [OI] format can lose prompt caching and
+ * thinking. mapTeamoRouterEntry assigns the anthropic api per model.
+ */
+export const TEAMOROUTER: ProviderDescriptor = {
+	id: "teamorouter",
+	name: "TeamoRouter",
+	baseUrl: "https://api.teamorouter.com/v1",
+	modelsUrl: "https://api.teamorouter.com/v1/models/pricing",
+	anthropicBaseUrl: "https://api.teamorouter.com",
+	apiKeyEnvVar: "TEAMOROUTER_API_KEY",
+	api: "teamorouter-openai-completions",
+	supportsSavingsRouting: false,
+	catalog: "teamorouter",
+	publicCatalog: true,
+	supportsAnthropicMessages: true,
+	supportsClassifiers: true,
+};
+
 export const PROVIDERS: ProviderDescriptor[] = [
 	SURPLUS_INTELLIGENCE,
 	INFERHUB,
@@ -150,6 +184,7 @@ export const PROVIDERS: ProviderDescriptor[] = [
 	SURP,
 	BU0Y,
 	RUVICODE,
+	TEAMOROUTER,
 ];
 
 export const PROVIDER_BY_ID: ReadonlyMap<string, ProviderDescriptor> = new Map(

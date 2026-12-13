@@ -21,4 +21,5 @@ export {
 } from "./policy.ts";
 export { chooseModel, effectivePrice, freeFallthroughCooldown, type ChooseModelOptions } from "./select.ts";
 export { createCatalogCache, type CatalogCacheOptions, type CatalogFetch } from "./catalog.ts";
+export { fetchTeamoRouterCatalog } from "./teamorouter-catalog.ts";
 export { createCooldownMap, createFailureCounter, type CooldownCause, type CooldownDurationsMs } from "./cooldowns.ts";

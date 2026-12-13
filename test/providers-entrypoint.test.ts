@@ -42,7 +42,7 @@ test("creates one provider per gateway with models, auth, and streamSimple", asy
 	const providers = await createGatewayProviders(noDiscovery);
 	assert.deepEqual(
 		providers.map((p) => p.id).sort(),
-		["bu0y", "cheaper-inference", "inferhub", "ruvicode", "surp", "surplus-intelligence"],
+		["bu0y", "cheaper-inference", "inferhub", "ruvicode", "surp", "surplus-intelligence", "teamorouter"],
 	);
 	for (const provider of providers) {
 		assert.ok(provider.getAllModels!().length > 0, provider.id);

@@ -12,6 +12,7 @@ test("all six providers are registered with unique ids, names, and env vars", ()
 		"ruvicode",
 		"surp",
 		"surplus-intelligence",
+		"teamorouter",
 	]);
 	assert.equal(new Set(ids).size, PROVIDERS.length);
 	for (const descriptor of PROVIDERS) {

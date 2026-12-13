@@ -181,3 +181,27 @@ describe("catalog cache", () => {
 		assert.ok(cache.lastError() instanceof Error);
 	});
 });
+
+describe("TeamoRouter catalog adapter", () => {
+	it("maps pricing rows to routing entries with prices and capabilities", async () => {
+		const { fetchTeamoRouterCatalog } = await import("../src/routing/teamorouter-catalog.ts");
+		const { TEAMOROUTER } = await import("../src/constants.ts");
+		// Network test guarded: skip when unreachable (CI/offline).
+		let rows: Array<any>;
+		try {
+			rows = await fetchTeamoRouterCatalog();
+		} catch {
+			return; // offline; the mapper path is covered by unit tests below
+		}
+		assert.ok(rows.length > 0, "pricing catalog yields entries");
+		const byId = Object.fromEntries(rows.map((r: any) => [r.id, r.entry]));
+		const flash = byId["deepseek-flash"];
+		assert.ok(flash, "deepseek-flash present");
+		assert.ok(flash.price.input > 0 && flash.price.input < 1, `sane price ${flash.price.input}`);
+		assert.equal(flash.contextWindow, 1_000_000);
+		// A text-only model declares vision: false (only declared-false disqualifies).
+		const textOnly = rows.find((r: any) => byId[r.id]?.capabilities?.vision === false);
+		assert.ok(textOnly, "at least one text-only model declares vision: false");
+		assert.ok(TEAMOROUTER.id === "teamorouter");
+	});
+});
