@@ -228,15 +228,34 @@ policy, *selection within a tier* is always price-driven.
 
 ## Phases
 
-- **Phase A0 — rebase to the latest Pi line (1.7.0).** Bump this repo's
-  devDeps `@earendil-works/*` 1.5.0 → 1.7.0 (same as pi-packages/gkgoat-worker;
-  the original `pi-blackhole@0.5.20` pins dev 1.6.1 but its peer range
-  `>=0.85.1 <2.0.0` allows 1.7.0, so a 0.5.20-baseline OM refresh stays
-  compatible). Fix whatever the 1.5→1.7 delta breaks here (known from the
-  pi-packages migration: `Type` moved to `typebox`, `Context` to
-  `@earendil-works/chord/context`, pi-durable env `WatchChange` →
-  discriminated `FileChange` — this repo imports few of those, verify).
-  Gate: full suite + typecheck green at 1.7.0 before any Phase A/B work.
+- **Phase A0 — rebase ALL packages to the latest Pi line (1.10.0).**
+  Registry-checked 2026-12: the Pi line has moved 1.7.0 → 1.8.0 → 1.9.x →
+  **1.10.0** (all five host packages — pi-coding-agent, pi-ai, pi-durable,
+  pi-agent-core, pi-tui — ship 1.10.0 together). Phase A0 bumps EVERY package
+  in scope to 1.10.0, in dependency order, keeping compat where noted:
+
+  1. `pi-surplus-intelligence` 1.5.0 → **1.10.0** (the widest jump; apply the
+     known 1.5→1.7 delta fixes first — `Type` from `typebox`, `Context` from
+     `@earendil-works/chord/context`, pi-durable env `WatchChange` →
+     discriminated `FileChange` — then re-verify against the 1.7→1.10 delta).
+  2. `pi-packages` 1.7.0 → **1.10.0** (blackhole-reopened + question-tool +
+     the durable entrypoints re-verified; probe at 1.10.0 confirms the seams
+     hold: `CompactionHooks.beforeCompact`, `Conversation.watch()`,
+     discriminated `FileChange`, `session_before_compact`,
+     `estimateTokens`/`calculateContextTokens` all still exported).
+  3. `gkgoat-worker` 1.7.0 → **1.10.0**, including the `agents` SDK
+     (0.34.1 → current; 0.36.0 no longer visibly pins pi — verify its
+     pi-compat at bump time). The relay bridge (protocol 1 via
+     `Conversation.watch`) stays; `watchEvents` is not resurrected in 1.10.
+
+  **Compat window:** pi-blackhole original `0.5.20` pins dev 1.6.1 but peer
+  range `>=0.85.1 <2.0.0` allows 1.10.0, so a 0.5.20-baseline OM refresh stays
+  compatible. `pi-blackhole-reopened` and `question-tool` in pi-packages are
+  the compat anchors: their tests are the regression gate at 1.10.0.
+
+  Gate: full suite + typecheck green at 1.10.0 in ALL THREE repos before any
+  Phase A/B routing work. Phase A0 is mechanical (no behavior change) and
+  lands as one commit per repo, pushed together.
 - **Phase A — TeamoRouter gateway** (T1+T2): descriptor, mapping, pricing
   catalog, Jev classifier, tests, README. Independently shippable.
 - **Phase B — routing core library**: `src/routing/` pure selection
@@ -245,10 +264,12 @@ policy, *selection within a tier* is always price-driven.
   No host integration yet.
 - **Phase C — OM worker integration**: blackhole-reopened `workerModels` tier
   references + default cheap tier (free-first, paid fallthrough). This is
-  where the user's cost win lands first (OM runs constantly).
+  where the user's cost win lands first (OM runs constantly). Runs on the
+  pi-packages 1.10.0 line from Phase A0.
 - **Phase D — main-loop session routing**: opt-in downshift extension +
   status-line surfacing + config plumbing (local + `CLOUD_ROUTING_CONFIG`).
-- **Phase E — subagent perKind routing** in pi-packages workers extension.
+- **Phase E — subagent perKind routing** in pi-packages workers extension
+  (pi-packages 1.10.0 line).
 
 ## Risks / open questions
 
@@ -272,12 +293,11 @@ policy, *selection within a tier* is always price-driven.
    usage, so a mis-priced selection is observable after the fact.
 5. **Version alignment (updated — plan now includes the rebase)**: the
    original `pi-blackhole@0.5.20` (latest) pins the **pi 1.6.1** line in its
-   devDeps (peer range `>=0.85.1 <2.0.0` still permits 1.7.0). This repo
-   (`pi-surplus-intelligence`) currently dev-pins **1.5.0**; `pi-packages` and
-   `gkgoat-worker` are already on **1.7.0**. Phase A0 below rebases this repo
-   to 1.7.0 BEFORE any routing work, so every consumer (this repo,
-   pi-packages, gkgoat-worker, and a 0.5.20-baseline blackhole refresh, if
-   wanted) sits on the same newest line the original supports.
+   devDeps (peer range `>=0.85.1 <2.0.0` still permits newer). As of
+   2026-12 the Pi line is at **1.10.0**; Phase A0 below rebases ALL packages
+   (this repo 1.5.0 → 1.10.0, pi-packages and gkgoat-worker 1.7.0 → 1.10.0)
+   so every consumer — and a 0.5.20-baseline blackhole refresh, if wanted —
+   sits on the same newest line the original supports.
 6. **Free-tier models**: `-free` models (e.g. `gemini-4-hydrogen-free`,
    `deepseek-flash-free`, `glm-5.3-flash-free`) are PREFERRED within their
    tier (price ≈ 0) but have real capacity/queue limits. The router must
