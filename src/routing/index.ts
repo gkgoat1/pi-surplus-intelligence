@@ -24,3 +24,4 @@ export { createCatalogCache, type CatalogCacheOptions, type CatalogFetch } from 
 export { fetchTeamoRouterCatalog } from "./teamorouter-catalog.ts";
 export { createCooldownMap, createFailureCounter, type CooldownCause, type CooldownDurationsMs } from "./cooldowns.ts";
 export { createRoutingRouter, installRoutingVirtualModel, type RoutingExtensionOptions, type RoutingRouterState } from "./virtual-model.ts";
+export { createRoutingProvider, type RoutingProviderOptions } from "./routing-provider.ts";
