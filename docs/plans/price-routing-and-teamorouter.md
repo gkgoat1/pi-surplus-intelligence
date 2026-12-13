@@ -1,6 +1,13 @@
 # Price-aware model routing wrapper + TeamoRouter gateway — plan
 
-Status: **DRAFT for review** (user)
+Status: **IMPLEMENTED** (all phases landed + pushed, 2026-12-13)
+- A0: pi 1.10.0 across pi-surplus-intelligence (693d541), pi-packages (e2dd84a), gkgoat-worker (92f4bdb)
+- A: TeamoRouter gateway (566390f) — live-verified 96-row pricing catalog, 85 chat models, Jev rail
+- B: routing core (1723521) — chooseModel, TTL catalogs, per-cause cooldowns
+- C: OM tier refs (pi-packages 1ea0ce0 + gkgoat-worker a65c66a)
+- D: local virtual model + DO routing provider (9f32983, a6d096b + gkgoat-worker 6180aa9)
+- E: workers route pins (pi-packages 41ece07 + gkgoat-worker 6180aa9)
+Remaining: live-config + e2e once a real key is armed; publish decision (0.1.0 unpublished).
 Repos: `pi-surplus-intelligence` (primary), `pi-packages` (consumer),
 `gkgoat-worker` (cloud consumer), `pi-blackhole`/`pi-blackhole-reopened`
 (OM workers — prime beneficiary).
